@@ -98,10 +98,15 @@ export default function TermView({ target, cont, shell, onExit }: { target: stri
             term.write(new Uint8Array(e.data));
           }
         };
-        sock.onclose = () => {
+        sock.onclose = (e) => {
           if (ws !== sock) return;
           typeIn.current = null;
           if (ended || disposed) return;
+          if (e.code === 4503) { // session limit reached: retrying won't help until another session stops
+            ended = true;
+            term.write(`\r\n\x1b[31m[${e.reason || "Too many running sessions"}]\x1b[0m\r\n`);
+            return;
+          }
           reconnected = true;
           const wait = Math.min(1000 * 2 ** retry++, 10_000);
           term.write(`\r\n\x1b[90m[connection lost — reconnecting…]\x1b[0m\r\n`);

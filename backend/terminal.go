@@ -63,6 +63,10 @@ var (
 	upgrader   = websocket.Upgrader{ReadBufferSize: 4096, WriteBufferSize: 4096, CheckOrigin: allowedOrigin}
 )
 
+// closeSessionLimit is the websocket close code (private range) sent when the session cap is hit.
+// Keep in sync with TermView.tsx.
+const closeSessionLimit = 4503
+
 // maxSessions caps concurrent sessions; each is a Node process plus whatever tests it runs,
 // all sharing the pod's memory limit.
 func maxSessions() int {
@@ -236,9 +240,16 @@ func handleTerminalWS(w http.ResponseWriter, r *http.Request) {
 	sessionsMu.Lock()
 	s := sessions[key]
 	if s == nil && key != "login" && len(sessions) >= maxSessions() {
+		n := len(sessions)
 		sessionsMu.Unlock()
-		fail(w, &httpErr{http.StatusServiceUnavailable, fmt.Sprintf(
-			"Too many running sessions (limit %d, set MAX_SESSIONS). Stop one first.", maxSessions())})
+		reason := fmt.Sprintf("Too many running sessions (limit %d, set MAX_SESSIONS). Stop one first.", maxSessions())
+		log.Printf("session %s refused: %d sessions running, limit %d", key, n, maxSessions())
+		// A browser can't read the status of a failed websocket handshake, so accept the socket and
+		// close it with a code the client recognises; otherwise it just retries silently forever.
+		if ws, err := upgrader.Upgrade(w, r, nil); err == nil {
+			ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(closeSessionLimit, reason), time.Now().Add(writeWait))
+			ws.Close()
+		}
 		return
 	}
 	if s == nil {
