@@ -39,16 +39,6 @@ export default function FooterBar() {
     } catch (e: any) { setMsg({ ok: false, text: e.message }); }
   }
 
-  async function saveOrchestrator(enabled: boolean) {
-    if (!selected) return;
-    setMsg(null);
-    try {
-      await api(`/projects/${selected.id}/orchestrator`, { method: "PUT", body: { enabled } });
-      await reload();
-      setMsg({ ok: true, text: "Saved — restart a running session to apply" });
-    } catch (e: any) { setMsg({ ok: false, text: e.message }); }
-  }
-
   const known = MODELS.some((m) => m.id === model);
   return (
     <footer className="footbar">
@@ -62,12 +52,6 @@ export default function FooterBar() {
           </select>
         )}
       </label>
-      {!general && selected && (
-        <label className="row" title="Sessions in this project coordinate other projects with plans instead of doing the work themselves">
-          <input type="checkbox" checked={!!selected.orchestrator} onChange={(e) => saveOrchestrator(e.target.checked)} />
-          <span className="muted">Orchestrator</span>
-        </label>
-      )}
       {custom !== null && (
         <form className="row" onSubmit={(e) => { e.preventDefault(); save(custom); }}>
           <input autoFocus value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="alias or model ID, e.g. opus" />
