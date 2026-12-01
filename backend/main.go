@@ -71,6 +71,7 @@ func main() {
 	priv.HandleFunc("POST /api/projects/{id}/tags", handleCreateTag)
 	priv.HandleFunc("GET /api/usage/limits", handleLimits)
 	priv.HandleFunc("GET /api/tasks", handleListTasks)
+	priv.HandleFunc("GET /api/plans", handleListPlans)
 	priv.HandleFunc("POST /api/tasks/{id}/approve", handleApproveTask)
 	priv.HandleFunc("POST /api/tasks/{id}/reject", handleRejectTask)
 	priv.HandleFunc("POST /api/tasks/{id}/finish", handleFinishTask)

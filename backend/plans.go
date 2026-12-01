@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -178,3 +179,57 @@ func blockedIDs() []int64 {
 	}
 	return ids
 }
+
+type planView struct {
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	FromKey   string `json:"fromKey"` // "p<id>" of the project whose agent made the plan
+	CreatedAt int64  `json:"createdAt"`
+	Tasks     []task `json:"tasks"`
+}
+
+// listPlans returns the 20 newest plans with their tasks and dependencies. The pool has a single
+// connection, so each result set is read fully and closed before the next query.
+func listPlans() []planView {
+	out := []planView{}
+	rows, err := db.Query(`SELECT id, title, from_key, created_at FROM plans ORDER BY id DESC LIMIT 20`)
+	if err != nil {
+		return out
+	}
+	for rows.Next() {
+		var p planView
+		if rows.Scan(&p.ID, &p.Title, &p.FromKey, &p.CreatedAt) == nil {
+			p.Tasks = []task{}
+			out = append(out, p)
+		}
+	}
+	rows.Close()
+	for i := range out {
+		trows, err := db.Query(`SELECT `+taskCols+` FROM tasks t JOIN projects p ON p.id = t.to_project WHERE t.plan_id = ? ORDER BY t.id`, out[i].ID)
+		if err != nil {
+			continue
+		}
+		for trows.Next() {
+			if t, err := scanTask(trows); err == nil {
+				out[i].Tasks = append(out[i].Tasks, t)
+			}
+		}
+		trows.Close()
+		for j := range out[i].Tasks {
+			drows, err := db.Query(`SELECT dep_id FROM task_deps WHERE task_id = ? ORDER BY dep_id`, out[i].Tasks[j].ID)
+			if err != nil {
+				continue
+			}
+			for drows.Next() {
+				var d int64
+				if drows.Scan(&d) == nil {
+					out[i].Tasks[j].DependsOn = append(out[i].Tasks[j].DependsOn, d)
+				}
+			}
+			drows.Close()
+		}
+	}
+	return out
+}
+
+func handleListPlans(w http.ResponseWriter, r *http.Request) { writeJSON(w, listPlans()) }
