@@ -200,3 +200,22 @@ func TestOrchestratorFlag(t *testing.T) {
 		t.Fatal("flag should be cleared")
 	}
 }
+
+func TestListPlans(t *testing.T) {
+	testDB(t)
+	db.Exec(`INSERT INTO projects (name, repo_url, dir, created_at) VALUES ('orc', 'x', ?, 0)`, t.TempDir())
+	orc := sess(*findProject("orc"))
+	if _, err := createPlan(orc, "ship it", []planTask{
+		{Key: "a", Project: "api", Task: "x"},
+		{Key: "w", Project: "web", Task: "y", DependsOn: []string{"a"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ps := listPlans()
+	if len(ps) != 1 || ps[0].Title != "ship it" || ps[0].FromKey != orc.callerKey || len(ps[0].Tasks) != 2 {
+		t.Fatalf("plans: %+v", ps)
+	}
+	if got := ps[0].Tasks[1].DependsOn; len(got) != 1 || got[0] != ps[0].Tasks[0].ID {
+		t.Fatalf("deps: %v", got)
+	}
+}

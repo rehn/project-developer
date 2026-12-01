@@ -1,7 +1,9 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { api, type Project } from "@/lib/api";
-import { useTasks } from "@/lib/useTasks";
+import { useTasks, useTaskActivity, type TaskItem } from "@/lib/useTasks";
+
+const statusClass = (s: string) => (s === "done" ? "good" : s === "failed" || s === "cancelled" ? "fail" : s === "approved" || s === "blocked" ? "warn" : "");
 
 function ago(iso?: string | null) {
   if (!iso) return "";
@@ -39,6 +41,16 @@ export default function ProjectPanel({ project }: { project: Project }) {
   const [tagMsg, setTagMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const { tasks, reload: reloadTasks } = useTasks();
   const mine = tasks.filter((t) => t.toProject === project.id);
+  const { handled, plans, reload: reloadActivity } = useTaskActivity();
+  const incoming = handled.filter((t) => t.toProject === project.id);
+  const myPlans = plans.filter((p) => p.fromKey === `p${project.id}`);
+  async function finish(t: TaskItem, status: "done" | "failed") {
+    setTaskMsg(null);
+    try {
+      await api(`/tasks/${t.id}/finish`, { body: { status, result: "Marked by the user in the app" } });
+    } catch (e: any) { setTaskMsg({ ok: false, text: e.message }); }
+    reloadActivity();
+  }
   const [taskMsg, setTaskMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function decide(t: { id: number; from: string }, approve: boolean) {
     setTaskMsg(null);
@@ -47,6 +59,7 @@ export default function ProjectPanel({ project }: { project: Project }) {
       setTaskMsg({ ok: true, text: approve ? (r.started ? "Approved — started a session with the task. Open the terminal to follow it." : "Approved — sent to the running session.") : "Rejected" });
     } catch (e: any) { setTaskMsg({ ok: false, text: e.message }); }
     reloadTasks();
+    reloadActivity();
   }
 
   const load = useCallback(() => {
@@ -145,6 +158,48 @@ export default function ProjectPanel({ project }: { project: Project }) {
                 ))}
               </ul>
               {taskMsg && <div className={`${taskMsg.ok ? "ok" : "error"} small`}>{taskMsg.text}</div>}
+            </section>
+          )}
+
+          {incoming.length > 0 && (
+            <section>
+              <h4>Task activity</h4>
+              <ul className="list tight">
+                {incoming.map((t) => (
+                  <li key={t.id}><div>
+                    <b>#{t.id} from {t.from}</b> <span className={`tag ${statusClass(t.status)}`}>{t.status}</span>
+                    {t.prUrl && <> <a href={t.prUrl} target="_blank" rel="noreferrer">PR</a></>}
+                    <div className="muted small taskbody">{t.result || t.body}</div>
+                    {t.status === "approved" && (
+                      <div className="row" style={{ marginTop: 6 }}>
+                        <button className="small-btn" onClick={() => finish(t, "done")}>Mark done</button>
+                        <button className="small-btn" onClick={() => finish(t, "failed")}>Mark failed</button>
+                      </div>
+                    )}
+                  </div></li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {myPlans.length > 0 && (
+            <section>
+              <h4>Plans</h4>
+              {myPlans.map((pl) => (
+                <div key={pl.id} style={{ marginBottom: 8 }}>
+                  <b>{pl.title}</b> <span className="muted small">#{pl.id}, {ago(new Date(pl.createdAt * 1000).toISOString())}</span>
+                  <ul className="list tight">
+                    {pl.tasks.map((t) => (
+                      <li key={t.id}><div>
+                        #{t.id} → <b>{t.to}</b> <span className={`tag ${statusClass(t.status)}`}>{t.status}</span>
+                        {t.prUrl && <> <a href={t.prUrl} target="_blank" rel="noreferrer">PR</a></>}
+                        {!!t.dependsOn?.length && <span className="muted small"> after {t.dependsOn.map((d) => `#${d}`).join(", ")}</span>}
+                        {t.result && <div className="muted small taskbody">{t.result}</div>}
+                      </div></li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </section>
           )}
 

@@ -28,17 +28,18 @@ func taskLimit() int {
 }
 
 type task struct {
-	ID        int64  `json:"id"`
-	From      string `json:"from"`
-	ToProject int64  `json:"toProject"`
-	To        string `json:"to"`
-	Body      string `json:"body"`
-	CreatedAt int64  `json:"createdAt"`
-	Status    string `json:"status"`
-	Result    string `json:"result,omitempty"`
-	PRURL     string `json:"prUrl,omitempty"`
-	Finished  int64  `json:"finishedAt,omitempty"`
-	PlanID    int64  `json:"planId,omitempty"`
+	ID        int64   `json:"id"`
+	From      string  `json:"from"`
+	ToProject int64   `json:"toProject"`
+	To        string  `json:"to"`
+	Body      string  `json:"body"`
+	CreatedAt int64   `json:"createdAt"`
+	Status    string  `json:"status"`
+	Result    string  `json:"result,omitempty"`
+	PRURL     string  `json:"prUrl,omitempty"`
+	Finished  int64   `json:"finishedAt,omitempty"`
+	PlanID    int64   `json:"planId,omitempty"`
+	DependsOn []int64 `json:"dependsOn,omitempty"` // only filled in by /api/plans
 }
 
 const taskCols = `t.id, t.from_name, t.to_project, p.name, t.body, t.created_at, t.status, t.result, t.pr_url, t.finished_at, t.plan_id`
