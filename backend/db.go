@@ -55,6 +55,15 @@ CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, from_name TEXT NOT NUL
 	if err != nil {
 		return err
 	}
+	// Added after the first release; SQLite has no ADD COLUMN IF NOT EXISTS, so a duplicate-column error just means it's done.
+	for _, c := range []string{
+		`from_key TEXT NOT NULL DEFAULT ''`,
+		`result TEXT NOT NULL DEFAULT ''`,
+		`pr_url TEXT NOT NULL DEFAULT ''`,
+		`finished_at INTEGER NOT NULL DEFAULT 0`,
+	} {
+		db.Exec(`ALTER TABLE tasks ADD COLUMN ` + c)
+	}
 	// AES-256-GCM key for secrets at rest, kept in the data dir.
 	keyFile := filepath.Join(dataDir, "secret.key")
 	key, err := os.ReadFile(keyFile)

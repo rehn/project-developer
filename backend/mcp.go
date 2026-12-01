@@ -153,7 +153,7 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			},
 			map[string]any{
 				"name": "request_task",
-				"description": fmt.Sprintf("Ask the user to have another project's agent do some work (e.g. add an endpoint your project needs). It does NOT run anything: the request is queued, and only if the user approves it is it typed into that project's own session. You get no result back, so describe the task completely and self-contained, then carry on and tell the user you requested it. At most %d requests per session; use ask_project for questions.", taskLimit()),
+				"description": fmt.Sprintf("Ask the user to have another project's agent do some work (e.g. add an endpoint your project needs). It does NOT run anything: the request is queued, and only if the user approves it is it typed into that project's own session. Describe the task completely and self-contained, then carry on and tell the user you requested it; follow up with task_status. At most %d requests per session; use ask_project for questions.", taskLimit()),
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -161,6 +161,28 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 						"task":    map[string]any{"type": "string", "description": "What the other agent should do, with all needed context and acceptance criteria"},
 					},
 					"required": []string{"project", "task"},
+				},
+			},
+			map[string]any{
+				"name":        "task_status",
+				"description": "Check the status and result of task requests your project made with request_task (queued, approved, done, failed, rejected). Omit task_id to list your recent requests.",
+				"inputSchema": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"task_id": map[string]any{"type": "integer", "description": "Id returned by request_task"}},
+				},
+			},
+			map[string]any{
+				"name":        "report_result",
+				"description": "Report the outcome of a task you were given (the message says \"Task #N\"). Call it once when you are done or cannot do it.",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"task_id": map[string]any{"type": "integer"},
+						"status":  map[string]any{"type": "string", "enum": []string{"done", "failed"}},
+						"summary": map[string]any{"type": "string", "description": "What was done, or why it failed"},
+						"pr_url":  map[string]any{"type": "string", "description": "Pull request URL, if you opened one"},
+					},
+					"required": []string{"task_id", "status", "summary"},
 				},
 			},
 			map[string]any{
@@ -185,6 +207,10 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 				Project  string `json:"project"`
 				Question string `json:"question"`
 				Task     string `json:"task"`
+				TaskID   int64  `json:"task_id"`
+				Status   string `json:"status"`
+				Summary  string `json:"summary"`
+				PRURL    string `json:"pr_url"`
 			} `json:"arguments"`
 		}
 		if json.Unmarshal(req.Params, &p) != nil {
@@ -200,6 +226,10 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			text, err = askProject(r.Context(), s, p.Arguments.Project, p.Arguments.Question)
 		case "request_task":
 			text, err = requestTask(s, p.Arguments.Project, p.Arguments.Task)
+		case "task_status":
+			text, err = taskStatus(s, p.Arguments.TaskID)
+		case "report_result":
+			text, err = reportResult(s, p.Arguments.TaskID, p.Arguments.Status, p.Arguments.Summary, p.Arguments.PRURL)
 		default:
 			err = errors.New("Unknown tool " + p.Name)
 		}

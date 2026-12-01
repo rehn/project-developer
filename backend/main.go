@@ -72,6 +72,7 @@ func main() {
 	priv.HandleFunc("GET /api/tasks", handleListTasks)
 	priv.HandleFunc("POST /api/tasks/{id}/approve", handleApproveTask)
 	priv.HandleFunc("POST /api/tasks/{id}/reject", handleRejectTask)
+	priv.HandleFunc("POST /api/tasks/{id}/finish", handleFinishTask)
 	priv.HandleFunc("GET /api/claude/auth", handleClaudeAuth)
 	priv.HandleFunc("GET /api/terminal", handleTerminalWS)
 	priv.HandleFunc("DELETE /api/terminal", handleTerminalKill)
