@@ -153,7 +153,7 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			},
 			map[string]any{
 				"name": "request_task",
-				"description": fmt.Sprintf("Ask the user to have another project's agent do some work (e.g. add an endpoint your project needs). It does NOT run anything: the request is queued, and only if the user approves it is it typed into that project's own session. You get no result back, so describe the task completely and self-contained, then carry on and tell the user you requested it. At most %d requests per session; use ask_project for questions.", taskLimit()),
+				"description": fmt.Sprintf("Ask the user to have another project's agent do some work (e.g. add an endpoint your project needs). It does NOT run anything: the request is queued, and only if the user approves it is it typed into that project's own session. Describe the task completely and self-contained, then carry on and tell the user you requested it; follow up with task_status. At most %d requests per session; use ask_project for questions.", taskLimit()),
 				"inputSchema": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -161,6 +161,52 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 						"task":    map[string]any{"type": "string", "description": "What the other agent should do, with all needed context and acceptance criteria"},
 					},
 					"required": []string{"project", "task"},
+				},
+			},
+			map[string]any{
+				"name":        "create_plan",
+				"description": fmt.Sprintf("Queue several task requests for other projects at once, with dependencies (e.g. the API change must be done before the client change). List tasks in dependency order: a task may only depend on keys listed before it. Tasks without dependencies are queued for the user's approval; the others are released automatically when everything they depend on is reported done, and cancelled if a dependency fails or is rejected. Nothing runs without the user's approval. At most %d tasks per plan; a plan counts as one request toward the session limit.", maxPlanTasks),
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"title": map[string]any{"type": "string"},
+						"tasks": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type": "object",
+								"properties": map[string]any{
+									"key":        map[string]any{"type": "string", "description": "Short unique name, used by depends_on"},
+									"project":    map[string]any{"type": "string", "description": "Project name (see list_projects)"},
+									"task":       map[string]any{"type": "string", "description": "Complete, self-contained instructions with acceptance criteria"},
+									"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Keys of earlier tasks that must be done first"},
+								},
+								"required": []string{"key", "project", "task"},
+							},
+						},
+					},
+					"required": []string{"title", "tasks"},
+				},
+			},
+			map[string]any{
+				"name":        "task_status",
+				"description": "Check the status and result of task requests your project made with request_task (queued, approved, done, failed, rejected). Omit task_id to list your recent requests.",
+				"inputSchema": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"task_id": map[string]any{"type": "integer", "description": "Id returned by request_task"}},
+				},
+			},
+			map[string]any{
+				"name":        "report_result",
+				"description": "Report the outcome of a task you were given (the message says \"Task #N\"). Call it once when you are done or cannot do it.",
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"task_id": map[string]any{"type": "integer"},
+						"status":  map[string]any{"type": "string", "enum": []string{"done", "failed"}},
+						"summary": map[string]any{"type": "string", "description": "What was done, or why it failed"},
+						"pr_url":  map[string]any{"type": "string", "description": "Pull request URL, if you opened one"},
+					},
+					"required": []string{"task_id", "status", "summary"},
 				},
 			},
 			map[string]any{
@@ -182,9 +228,15 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 		var p struct {
 			Name      string `json:"name"`
 			Arguments struct {
-				Project  string `json:"project"`
-				Question string `json:"question"`
-				Task     string `json:"task"`
+				Project  string     `json:"project"`
+				Question string     `json:"question"`
+				Task     string     `json:"task"`
+				TaskID   int64      `json:"task_id"`
+				Status   string     `json:"status"`
+				Summary  string     `json:"summary"`
+				PRURL    string     `json:"pr_url"`
+				Title    string     `json:"title"`
+				Tasks    []planTask `json:"tasks"`
 			} `json:"arguments"`
 		}
 		if json.Unmarshal(req.Params, &p) != nil {
@@ -200,6 +252,12 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			text, err = askProject(r.Context(), s, p.Arguments.Project, p.Arguments.Question)
 		case "request_task":
 			text, err = requestTask(s, p.Arguments.Project, p.Arguments.Task)
+		case "create_plan":
+			text, err = createPlan(s, p.Arguments.Title, p.Arguments.Tasks)
+		case "task_status":
+			text, err = taskStatus(s, p.Arguments.TaskID)
+		case "report_result":
+			text, err = reportResult(s, p.Arguments.TaskID, p.Arguments.Status, p.Arguments.Summary, p.Arguments.PRURL)
 		default:
 			err = errors.New("Unknown tool " + p.Name)
 		}
