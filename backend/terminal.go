@@ -220,7 +220,6 @@ func sessionTarget(r *http.Request) (key, dir string, args []string, err error) 
 	if m := proj.Model; m != "" {
 		args = append([]string{"--model", m}, args...)
 	}
-	args = append(orchestratorArgs(proj), args...)
 	return "p" + p, proj.Dir, args, nil
 }
 

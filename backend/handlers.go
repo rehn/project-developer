@@ -107,15 +107,14 @@ func handleRepos(w http.ResponseWriter, r *http.Request) {
 // ---- projects ----
 
 type project struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	RepoURL      string `json:"repoUrl"`
-	Owner        string `json:"owner"`
-	Repo         string `json:"repo"`
-	Dir          string `json:"-"`
-	CreatedAt    int64  `json:"createdAt"`
-	Model        string `json:"model"`        // Claude model for new sessions in this project; "" = Claude Code's default
-	Orchestrator bool   `json:"orchestrator"` // sessions get the orchestrator system prompt
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	RepoURL   string `json:"repoUrl"`
+	Owner     string `json:"owner"`
+	Repo      string `json:"repo"`
+	Dir       string `json:"-"`
+	CreatedAt int64  `json:"createdAt"`
+	Model     string `json:"model"` // Claude model for new sessions in this project; "" = Claude Code's default
 }
 
 func scanProject(s interface{ Scan(...any) error }) (p project, err error) {
@@ -138,7 +137,6 @@ func getProject(id string) (project, error) {
 		return p, &httpErr{404, "Project not found"}
 	}
 	p.Model = projectModel(p.ID)
-	p.Orchestrator = projectOrchestrator(p.ID)
 	return p, nil
 }
 
@@ -158,7 +156,6 @@ func allProjects() []project {
 	rows.Close()
 	for i := range out {
 		out[i].Model = projectModel(out[i].ID)
-		out[i].Orchestrator = projectOrchestrator(out[i].ID)
 	}
 	return out
 }
@@ -227,7 +224,6 @@ func handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	db.Exec(`DELETE FROM projects WHERE id=?`, p.ID)
 	deleteSetting(modelKey(p.ID))
-	deleteSetting(orchestratorKey(p.ID))
 	if filepath.Dir(p.Dir) == projectsDir { // only remove checkouts we manage
 		os.RemoveAll(p.Dir)
 	}
