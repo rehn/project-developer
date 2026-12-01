@@ -164,6 +164,30 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 				},
 			},
 			map[string]any{
+				"name":        "create_plan",
+				"description": fmt.Sprintf("Queue several task requests for other projects at once, with dependencies (e.g. the API change must be done before the client change). List tasks in dependency order: a task may only depend on keys listed before it. Tasks without dependencies are queued for the user's approval; the others are released automatically when everything they depend on is reported done, and cancelled if a dependency fails or is rejected. Nothing runs without the user's approval. At most %d tasks per plan; a plan counts as one request toward the session limit.", maxPlanTasks),
+				"inputSchema": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"title": map[string]any{"type": "string"},
+						"tasks": map[string]any{
+							"type": "array",
+							"items": map[string]any{
+								"type": "object",
+								"properties": map[string]any{
+									"key":        map[string]any{"type": "string", "description": "Short unique name, used by depends_on"},
+									"project":    map[string]any{"type": "string", "description": "Project name (see list_projects)"},
+									"task":       map[string]any{"type": "string", "description": "Complete, self-contained instructions with acceptance criteria"},
+									"depends_on": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Keys of earlier tasks that must be done first"},
+								},
+								"required": []string{"key", "project", "task"},
+							},
+						},
+					},
+					"required": []string{"title", "tasks"},
+				},
+			},
+			map[string]any{
 				"name":        "task_status",
 				"description": "Check the status and result of task requests your project made with request_task (queued, approved, done, failed, rejected). Omit task_id to list your recent requests.",
 				"inputSchema": map[string]any{
@@ -204,13 +228,15 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 		var p struct {
 			Name      string `json:"name"`
 			Arguments struct {
-				Project  string `json:"project"`
-				Question string `json:"question"`
-				Task     string `json:"task"`
-				TaskID   int64  `json:"task_id"`
-				Status   string `json:"status"`
-				Summary  string `json:"summary"`
-				PRURL    string `json:"pr_url"`
+				Project  string     `json:"project"`
+				Question string     `json:"question"`
+				Task     string     `json:"task"`
+				TaskID   int64      `json:"task_id"`
+				Status   string     `json:"status"`
+				Summary  string     `json:"summary"`
+				PRURL    string     `json:"pr_url"`
+				Title    string     `json:"title"`
+				Tasks    []planTask `json:"tasks"`
 			} `json:"arguments"`
 		}
 		if json.Unmarshal(req.Params, &p) != nil {
@@ -226,6 +252,8 @@ func handleMCP(w http.ResponseWriter, r *http.Request) {
 			text, err = askProject(r.Context(), s, p.Arguments.Project, p.Arguments.Question)
 		case "request_task":
 			text, err = requestTask(s, p.Arguments.Project, p.Arguments.Task)
+		case "create_plan":
+			text, err = createPlan(s, p.Arguments.Title, p.Arguments.Tasks)
 		case "task_status":
 			text, err = taskStatus(s, p.Arguments.TaskID)
 		case "report_result":

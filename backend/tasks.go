@@ -38,19 +38,20 @@ type task struct {
 	Result    string `json:"result,omitempty"`
 	PRURL     string `json:"prUrl,omitempty"`
 	Finished  int64  `json:"finishedAt,omitempty"`
+	PlanID    int64  `json:"planId,omitempty"`
 }
 
-const taskCols = `t.id, t.from_name, t.to_project, p.name, t.body, t.created_at, t.status, t.result, t.pr_url, t.finished_at`
+const taskCols = `t.id, t.from_name, t.to_project, p.name, t.body, t.created_at, t.status, t.result, t.pr_url, t.finished_at, t.plan_id`
 
 func scanTask(s interface{ Scan(...any) error }) (t task, err error) {
-	err = s.Scan(&t.ID, &t.From, &t.ToProject, &t.To, &t.Body, &t.CreatedAt, &t.Status, &t.Result, &t.PRURL, &t.Finished)
+	err = s.Scan(&t.ID, &t.From, &t.ToProject, &t.To, &t.Body, &t.CreatedAt, &t.Status, &t.Result, &t.PRURL, &t.Finished, &t.PlanID)
 	return
 }
 
 // recentTasks lists handled tasks (approved, done, failed), newest first.
 func recentTasks() []task {
 	out := []task{}
-	rows, err := db.Query(`SELECT ` + taskCols + ` FROM tasks t JOIN projects p ON p.id = t.to_project WHERE t.status IN ('approved','done','failed') ORDER BY t.id DESC LIMIT 50`)
+	rows, err := db.Query(`SELECT ` + taskCols + ` FROM tasks t JOIN projects p ON p.id = t.to_project WHERE t.status IN ('approved','done','failed','blocked','cancelled') ORDER BY t.id DESC LIMIT 50`)
 	if err != nil {
 		return out
 	}
@@ -151,6 +152,7 @@ func finishTask(id int64, toProject int64, status, result, prURL string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("Task #%d is not an approved task for your project (unknown id, not approved yet, or already reported).", id)
 	}
+	settleDependents()
 	return nil
 }
 
@@ -189,6 +191,9 @@ func taskStatus(s *askSess, id int64) (string, error) {
 			continue
 		}
 		fmt.Fprintf(&b, "#%d -> %s: %s", t.ID, t.To, t.Status)
+		if t.PlanID > 0 {
+			fmt.Fprintf(&b, " [plan %d]", t.PlanID)
+		}
 		if t.PRURL != "" {
 			fmt.Fprintf(&b, " (PR: %s)", t.PRURL)
 		}
@@ -230,6 +235,7 @@ func handleRejectTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "Task not found (already handled?)")
 		return
 	}
+	settleDependents()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

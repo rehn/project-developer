@@ -103,3 +103,80 @@ func TestMigrationOnOldSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlanDependencies(t *testing.T) {
+	api, web := testDB(t)
+	db.Exec(`INSERT INTO projects (name, repo_url, dir, created_at) VALUES ('orc', 'x', ?, 0)`, t.TempDir())
+	orc := sess(*findProject("orc"))
+	statusOf := func(id int64) string {
+		var st string
+		db.QueryRow(`SELECT status FROM tasks WHERE id=?`, id).Scan(&st)
+		return st
+	}
+	mk := func() (int64, int64, int64) {
+		items := []planTask{
+			{Key: "a", Project: "api", Task: "add endpoint"},
+			{Key: "w", Project: "web", Task: "use endpoint", DependsOn: []string{"a"}},
+			{Key: "w2", Project: "web", Task: "polish", DependsOn: []string{"w"}},
+		}
+		if _, err := createPlan(orc, "t", items); err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		rows, _ := db.Query(`SELECT id FROM tasks ORDER BY id DESC LIMIT 3`)
+		for rows.Next() {
+			var id int64
+			rows.Scan(&id)
+			ids = append([]int64{id}, ids...)
+		}
+		rows.Close()
+		return ids[0], ids[1], ids[2]
+	}
+
+	a, w, w2 := mk()
+	if statusOf(a) != "pending" || statusOf(w) != "blocked" || statusOf(w2) != "blocked" {
+		t.Fatal("initial states wrong")
+	}
+	approve(t, a)
+	if err := finishTask(a, api.ID, "done", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if statusOf(w) != "pending" || statusOf(w2) != "blocked" {
+		t.Fatalf("after a done: %s %s", statusOf(w), statusOf(w2))
+	}
+	approve(t, w)
+	finishTask(w, web.ID, "failed", "nope", "")
+	if statusOf(w2) != "cancelled" {
+		t.Fatalf("dependent of failed task should be cancelled, got %s", statusOf(w2))
+	}
+
+	// Rejecting the root cancels the whole chain.
+	a, w, w2 = mk()
+	db.Exec(`UPDATE tasks SET status='rejected' WHERE id=?`, a)
+	settleDependents()
+	if statusOf(w) != "cancelled" || statusOf(w2) != "cancelled" {
+		t.Fatalf("reject should cascade: %s %s", statusOf(w), statusOf(w2))
+	}
+}
+
+func TestPlanValidation(t *testing.T) {
+	_, web := testDB(t)
+	s := sess(web)
+	bad := map[string][]planTask{
+		"forward dep": {{Key: "a", Project: "api", Task: "x", DependsOn: []string{"b"}}, {Key: "b", Project: "api", Task: "x"}},
+		"dup key":     {{Key: "a", Project: "api", Task: "x"}, {Key: "a", Project: "api", Task: "y"}},
+		"own project": {{Key: "a", Project: "web", Task: "x"}},
+		"no project":  {{Key: "a", Project: "nope", Task: "x"}},
+		"empty":       {},
+	}
+	for name, items := range bad {
+		if _, err := createPlan(s, "t", items); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+	var n int
+	db.QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&n)
+	if n != 0 || s.tasks != 0 {
+		t.Fatalf("failed plans must not create tasks or use the limit (tasks=%d, used=%d)", n, s.tasks)
+	}
+}
