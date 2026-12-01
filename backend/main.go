@@ -57,6 +57,7 @@ func main() {
 	priv.HandleFunc("POST /api/projects", handleAddProject)
 	priv.HandleFunc("DELETE /api/projects/{id}", handleDeleteProject)
 	priv.HandleFunc("PUT /api/projects/{id}/model", handleSetModel)
+	priv.HandleFunc("PUT /api/projects/{id}/orchestrator", handleSetOrchestrator)
 	priv.HandleFunc("GET /api/general/model", handleGetGeneralModel)
 	priv.HandleFunc("PUT /api/general/model", handleSetGeneralModel)
 	priv.HandleFunc("POST /api/projects/{id}/pull", handlePull)

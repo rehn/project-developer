@@ -280,6 +280,7 @@ func deliverToSession(p project, msg string) (started bool, err error) {
 		if p.Model != "" {
 			args = append(args, "--model", p.Model)
 		}
+		args = append(args, orchestratorArgs(p)...)
 		args = append(args, msg) // positional prompt: an interactive session that starts with it
 		s, err = startPTY(key, p.Dir, args, 100, 30)
 		if err != nil {

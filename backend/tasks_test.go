@@ -180,3 +180,23 @@ func TestPlanValidation(t *testing.T) {
 		t.Fatalf("failed plans must not create tasks or use the limit (tasks=%d, used=%d)", n, s.tasks)
 	}
 }
+
+func TestOrchestratorFlag(t *testing.T) {
+	api, _ := testDB(t)
+	if len(orchestratorArgs(api)) != 0 {
+		t.Fatal("a normal project must not get the orchestrator prompt")
+	}
+	setSetting(orchestratorKey(api.ID), "1")
+	p, err := getProject(strconv.FormatInt(api.ID, 10))
+	if err != nil || !p.Orchestrator {
+		t.Fatalf("flag not read back: %+v %v", p, err)
+	}
+	args := orchestratorArgs(p)
+	if len(args) != 2 || args[0] != "--append-system-prompt" || !strings.Contains(args[1], "create_plan") {
+		t.Fatalf("unexpected args: %v", args)
+	}
+	deleteSetting(orchestratorKey(api.ID))
+	if p, _ := getProject(strconv.FormatInt(api.ID, 10)); p.Orchestrator {
+		t.Fatal("flag should be cleared")
+	}
+}
