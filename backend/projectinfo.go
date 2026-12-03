@@ -150,12 +150,14 @@ func handleProjectInfo(w http.ResponseWriter, r *http.Request) {
 				setErr("runs", e)
 				return
 			}
+			finished := 0
 			for _, y := range x.WorkflowRuns {
-				if len(runs) == 3 {
-					break
-				}
-				if y.Status != "completed" { // only finished runs are shown; queued and in-progress ones are skipped
-					continue
+				// Queued and in-progress runs are always shown; finished ones are capped at the 3 latest.
+				if y.Status == "completed" {
+					if finished == 3 {
+						continue
+					}
+					finished++
 				}
 				runs = append(runs, map[string]any{"id": y.ID, "name": y.Name, "title": y.DisplayTitle,
 					"url": y.HTMLURL, "status": y.Status, "conclusion": y.Conclusion, "event": y.Event,
