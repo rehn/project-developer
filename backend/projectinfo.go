@@ -176,7 +176,7 @@ func handleProjectInfo(w http.ResponseWriter, r *http.Request) {
 			}
 			sort.SliceStable(x, func(i, j int) bool { return versionLess(x[j].Name, x[i].Name) })
 			for i, y := range x {
-				if i == 8 {
+				if i == 3 {
 					break
 				}
 				tags = append(tags, map[string]any{"name": y.Name, "sha": y.Commit.SHA,
