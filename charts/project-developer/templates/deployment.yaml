@@ -33,6 +33,11 @@ spec:
             - { name: COOKIE_SECURE, value: {{ .Values.config.cookieSecure | quote }} }
             - { name: TRUST_PROXY, value: {{ .Values.config.trustProxy | quote }} }
             - { name: SANDBOX, value: {{ .Values.config.sandbox | quote }} }
+            # Build caches live on node-local disk, not the replicated volume. Safe to lose on restart.
+            - { name: CACHE_DIR, value: /cache }
+            - { name: GOCACHE, value: /cache/go-build }
+            - { name: GOMODCACHE, value: /cache/go-mod }
+            - { name: npm_config_cache, value: /cache/npm }
             {{- with (include "pd.allowedOrigins" .) }}
             - { name: ALLOWED_ORIGINS, value: {{ . | quote }} }
             {{- end }}
@@ -50,6 +55,7 @@ spec:
           {{- end }}
           volumeMounts:
             - { name: data, mountPath: /data }
+            - { name: cache, mountPath: /cache }
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 10
@@ -66,6 +72,9 @@ spec:
           {{- else }}
           emptyDir: {}   # NOT persistent: login, database and checkouts are lost on restart
           {{- end }}
+        - name: cache
+          emptyDir:
+            sizeLimit: {{ .Values.cache.sizeLimit }}   # exceeding it evicts the pod
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
