@@ -22,6 +22,11 @@ persistence:
   size: 20Gi
   annotations: {}        # e.g. helm.sh/resource-policy: keep  (keep data on uninstall)
 
+# Go/npm caches go on the node's local disk (emptyDir) instead of the volume above: they are
+# rebuildable, so they don't need replication. Lost whenever the pod is recreated.
+cache:
+  sizeLimit: 10Gi
+
 # --- App config ----------------------------------------------------------------
 config:
   cookieSecure: true     # set false only if you serve plain http (no TLS at the gateway)

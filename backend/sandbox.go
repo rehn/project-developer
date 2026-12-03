@@ -81,6 +81,7 @@ func sandboxCmd(dir, bin string, args []string, writeDir bool) (string, []string
 	}
 	bind("--bind", os.Getenv("HOME"))
 	bind("--bind", os.Getenv("CLAUDE_CONFIG_DIR"))
+	bind("--bind", os.Getenv("CACHE_DIR")) // build caches outside HOME, see the chart's cache volume
 	// Hide the app's secrets (DB holds the GitHub token, secret.key decrypts it).
 	for _, f := range []string{"secret.key", "app.db", "app.db-wal", "app.db-shm"} {
 		p := filepath.Join(dataDir, f)
