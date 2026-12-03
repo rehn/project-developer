@@ -66,6 +66,8 @@ func main() {
 	priv.HandleFunc("GET /api/projects/{id}/file", handleReadFile)
 	priv.HandleFunc("PUT /api/projects/{id}/file", handleWriteFile)
 	priv.HandleFunc("POST /api/projects/{id}/upload", handleProjectUpload)
+	priv.HandleFunc("GET /api/projects/{id}/uploaded", handleListUploaded)
+	priv.HandleFunc("GET /api/projects/{id}/uploaded/file", handleDownloadUploaded)
 	priv.HandleFunc("POST /api/projects/{id}/pulls/{number}/merge", handleMergePull)
 	priv.HandleFunc("POST /api/projects/{id}/tags", handleCreateTag)
 	priv.HandleFunc("GET /api/usage/limits", handleLimits)
