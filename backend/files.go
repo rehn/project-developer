@@ -1,6 +1,7 @@
 package main
 
 import (
+	"mime"
 	"net/http"
 	"os"
 	"os/exec"
@@ -174,6 +175,90 @@ func handleWriteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := os.WriteFile(path, []byte(b.Content), mode); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// Image types the editor may display inline, with the content type we set ourselves (never sniffed).
+var inlineImageTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".bmp": "image/bmp", ".ico": "image/x-icon", ".avif": "image/avif", ".svg": "image/svg+xml",
+}
+
+// GET /api/projects/{id}/raw?path=<file>[&inline=1]
+// Any file in the checkout as a download; with inline=1 only known image types are served for display.
+func handleRawFile(w http.ResponseWriter, r *http.Request) {
+	p, err := getProject(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rel := r.URL.Query().Get("path")
+	if rel == "" || hasGitSegment(rel) {
+		writeErr(w, 400, "Invalid file path")
+		return
+	}
+	path, err := resolveIn(p, rel)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		writeErr(w, 404, "File not found")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		writeErr(w, 404, "File not found")
+		return
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if ct, ok := inlineImageTypes[strings.ToLower(filepath.Ext(path))]; ok && r.URL.Query().Get("inline") == "1" {
+		w.Header().Set("Content-Type", ct)
+		// Keeps an SVG opened directly from running scripts on the app's origin; <img> use is unaffected.
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+	} else {
+		// Opaque attachment: project HTML/SVG must not render on the app's origin.
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+	}
+	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// DELETE /api/projects/{id}/file?path=<file or folder>
+// Removes the entry itself: a symlink is unlinked, never followed.
+func handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	p, err := getProject(r.PathValue("id"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rel := strings.Trim(filepath.ToSlash(filepath.Clean("/"+r.URL.Query().Get("path"))), "/")
+	if rel == "" || hasGitSegment(rel) {
+		writeErr(w, 400, "Invalid file path")
+		return
+	}
+	parent, err := resolveIn(p, filepath.Dir(rel))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	target := filepath.Join(parent, filepath.Base(rel))
+	st, err := os.Lstat(target)
+	if err != nil {
+		writeErr(w, 404, "File not found")
+		return
+	}
+	if st.IsDir() {
+		err = os.RemoveAll(target)
+	} else {
+		err = os.Remove(target)
+	}
+	if err != nil {
 		fail(w, err)
 		return
 	}
