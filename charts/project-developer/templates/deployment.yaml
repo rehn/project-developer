@@ -38,6 +38,12 @@ spec:
             - { name: GOCACHE, value: /cache/go-build }
             - { name: GOMODCACHE, value: /cache/go-mod }
             - { name: npm_config_cache, value: /cache/npm }
+            {{- if .Values.buildkit.enabled }}
+            - { name: BUILDKIT_HOST, value: "tcp://{{ include "pd.fullname" . }}-buildkit:1234" }
+            {{- end }}
+            {{- if .Values.devRegistry.enabled }}
+            - { name: DEV_REGISTRY, value: "{{ include "pd.fullname" . }}-registry:5000" }
+            {{- end }}
             {{- with (include "pd.allowedOrigins" .) }}
             - { name: ALLOWED_ORIGINS, value: {{ . | quote }} }
             {{- end }}
