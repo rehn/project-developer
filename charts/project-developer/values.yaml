@@ -82,33 +82,3 @@ securityContext:
 nodeSelector: {}
 tolerations: []
 affinity: {}
-
-# --- Development registry + builder (optional) ------------------------------------
-# Lets you build an image from code in the pod and deploy it to the cluster without CI:
-#   buildctl --addr $BUILDKIT_HOST build --frontend dockerfile.v0 --local context=. --local dockerfile=. \
-#     --output type=image,name=$DEV_REGISTRY/myapp:dev-1,push=true,registry.insecure=true
-# then set the image on the deployment (use a unique tag or the digest, never a reused tag).
-#
-# The kubelet/containerd on the NODES pulls the image, and the nodes cannot resolve cluster DNS.
-# Expose the registry with service.type NodePort and add a containerd mirror for plain http, e.g. on
-# Talos (machine.registries.mirrors): "<DEV_REGISTRY host>": endpoints: ["http://<node-ip>:<nodePort>"].
-devRegistry:
-  enabled: false
-  image: registry:2.8.3
-  size: 20Gi
-  storageClass: ""
-  service:
-    type: ClusterIP      # NodePort so the nodes can pull from it
-    nodePort: null       # e.g. 30500
-  resources:
-    requests: { cpu: 50m, memory: 64Mi }
-    limits: { memory: 512Mi }
-
-buildkit:
-  enabled: false         # requires devRegistry.enabled
-  image: moby/buildkit:v0.23.2-rootless
-  size: 30Gi             # layer cache; builds are slow without it
-  storageClass: ""
-  resources:
-    requests: { cpu: 500m, memory: 1Gi }
-    limits: { memory: 6Gi }   # next build / go build are memory hungry

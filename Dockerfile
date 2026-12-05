@@ -28,7 +28,6 @@ FROM golang:1.26-bookworm AS go-toolchain
 FROM node:22-bookworm-slim AS node-toolchain
 FROM alpine/helm:3.19.0 AS helm-toolchain
 FROM registry.k8s.io/kubectl:v1.34.1 AS kubectl-toolchain
-FROM moby/buildkit:v0.23.2 AS buildkit-toolchain
 
 # ---- 4. Runtime: Debian + git + GitHub CLI + Go + Node.js + Python + Helm + kubectl + Claude Code ----
 FROM debian:bookworm-slim
@@ -64,10 +63,6 @@ RUN helm version --short
 # kubectl (static Go binary from the official image; multi-arch). Cluster access comes from a kubeconfig uploaded in Settings.
 COPY --from=kubectl-toolchain /bin/kubectl /usr/local/bin/kubectl
 RUN kubectl version --client
-
-# buildctl: client for the in-cluster BuildKit daemon (chart: buildkit.enabled). Needs no Docker daemon.
-COPY --from=buildkit-toolchain /usr/bin/buildctl /usr/local/bin/buildctl
-RUN buildctl --version
 
 # Claude Code (native installer), installed system-wide so a mounted volume can't hide it.
 RUN HOME=/tmp/claude-install curl -fsSL https://claude.ai/install.sh | HOME=/tmp/claude-install bash -s "${CLAUDE_CODE_VERSION}" \
