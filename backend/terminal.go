@@ -220,7 +220,25 @@ func sessionTarget(r *http.Request) (key, dir string, args []string, err error) 
 	if m := proj.Model; m != "" {
 		args = append([]string{"--model", m}, args...)
 	}
+	if r.URL.Query().Get("role") == "release" {
+		// A second session next to the dev one, in the same checkout, for PRs, releases and deploys.
+		args = append([]string{"--append-system-prompt", releasePrompt(r.URL.Query().Get("automerge") == "1")}, args...)
+		return "r" + p, proj.Dir, args, nil
+	}
 	return "p" + p, proj.Dir, args, nil
+}
+
+// releasePrompt is the role given to the release session. Merging is only allowed when the user
+// ticked the box; the prompt is the only gate, so the default is to ask first.
+func releasePrompt(autoMerge bool) string {
+	s := "You are the release session for this project. Another Claude session does the development; " +
+		"you do not write features. Your job: check open pull requests and their CI status (gh pr list, gh pr checks), " +
+		"merge PRs, create releases (tags/GitHub releases) and deploy. Never push to main directly."
+	if autoMerge {
+		return s + " The user has enabled auto-merge: merge a PR yourself once all its required CI checks have passed and it is mergeable. " +
+			"Never merge with failing, pending or missing checks. Releasing and deploying still require the user's confirmation."
+	}
+	return s + " Auto-merge is off: report PR and CI status, and ask the user for confirmation before every merge, release and deploy."
 }
 
 func handleTerminalWS(w http.ResponseWriter, r *http.Request) {
