@@ -50,7 +50,7 @@ var (
 
 func registerAsk(key string) string {
 	name := "General"
-	if strings.HasPrefix(key, "p") {
+	if strings.HasPrefix(key, "p") || strings.HasPrefix(key, "r") {
 		if p, err := getProject(key[1:]); err == nil {
 			name = p.Name
 		}
