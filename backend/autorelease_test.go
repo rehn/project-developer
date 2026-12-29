@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestNextPatch(t *testing.T) {
 	for _, c := range []struct {
@@ -14,6 +17,22 @@ func TestNextPatch(t *testing.T) {
 	} {
 		if got := nextPatch(c.tags); got != c.want {
 			t.Errorf("nextPatch(%v) = %s, want %s", c.tags, got, c.want)
+		}
+	}
+}
+
+func TestNoChecksOK(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct {
+		since time.Time
+		want  bool
+	}{
+		"just pushed":    {now.Add(-10 * time.Second), false},
+		"after a minute": {now.Add(-61 * time.Second), true},
+		"zero time":      {time.Time{}, false},
+	} {
+		if got := noChecksOK(c.since, now); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
 		}
 	}
 }
