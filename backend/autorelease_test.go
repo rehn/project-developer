@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -33,6 +34,22 @@ func TestNoChecksOK(t *testing.T) {
 	} {
 		if got := noChecksOK(c.since, now); got != c.want {
 			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestHelmArgs(t *testing.T) {
+	args, err := helmArgs(`helm upgrade rel oci://ghcr.io/o/charts/c --version <tag> --namespace ns -f ".uploaded/my values.yaml"`, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"upgrade", "rel", "oci://ghcr.io/o/charts/c", "--version", "1.2.3", "--namespace", "ns", "-f", ".uploaded/my values.yaml"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("got %q", args)
+	}
+	for _, bad := range []string{"", "kubectl delete ns x", "helm install a b", "helm upgrade a", `helm upgrade a b "c`} {
+		if _, err := helmArgs(bad, "v1.0.0"); err == nil {
+			t.Errorf("%q should be rejected", bad)
 		}
 	}
 }

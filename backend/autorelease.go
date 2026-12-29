@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,10 +19,14 @@ import (
 // default branch after a PR was merged, and helm upgrade when a new release appears. A background loop
 // does the work, so it keeps running with no browser open.
 
+// helmTarget is the helm command to run. Command is free text (so it can carry -f .uploaded/values.yaml
+// and the like); <tag> in it is replaced with the release tag minus its "v". Release, Namespace and
+// Chart are only read to migrate settings saved before Command existed.
 type helmTarget struct {
-	Release   string `json:"release"`
-	Namespace string `json:"namespace"`
-	Chart     string `json:"chart"`
+	Command   string `json:"command"`
+	Release   string `json:"release,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Chart     string `json:"chart,omitempty"`
 }
 
 type automation struct {
@@ -74,11 +78,6 @@ func record(id int64, ok bool, text string) {
 	saveState(id, s)
 }
 
-var (
-	k8sNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$`)
-	chartRe   = regexp.MustCompile(`^(oci://)?[A-Za-z0-9][A-Za-z0-9._/:-]{0,299}$`)
-)
-
 func defaultChart(p project) string {
 	return "oci://ghcr.io/" + strings.ToLower(p.Owner) + "/charts/" + p.Repo
 }
@@ -86,16 +85,78 @@ func defaultChart(p project) string {
 // defaultName is the repo name as a Kubernetes name, used to prefill the helm release and namespace.
 func defaultName(p project) string { return strings.ToLower(p.Repo) }
 
+// command is what is shown and run: the saved command, else one built from the old fields or the defaults.
+func (h helmTarget) command(p project) string {
+	if h.Command != "" {
+		return h.Command
+	}
+	rel, ns, chart := h.Release, h.Namespace, h.Chart
+	if rel == "" {
+		rel = defaultName(p)
+	}
+	if ns == "" {
+		ns = defaultName(p)
+	}
+	if chart == "" {
+		chart = defaultChart(p)
+	}
+	return "helm upgrade " + rel + " " + chart + " --version <tag> --namespace " + ns + " --reuse-values --wait --timeout 10m"
+}
+
+// splitArgs splits on whitespace with '…' and "…" quoting. No shell is involved, so nothing is expanded.
+func splitArgs(s string) ([]string, error) {
+	var args []string
+	var cur strings.Builder
+	var quote rune
+	inArg := false
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, inArg = r, true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if inArg {
+				args = append(args, cur.String())
+				cur.Reset()
+				inArg = false
+			}
+		default:
+			cur.WriteRune(r)
+			inArg = true
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("unterminated quote")
+	}
+	if inArg {
+		args = append(args, cur.String())
+	}
+	return args, nil
+}
+
+// helmArgs parses a command into the arguments after "helm", with <tag> filled in.
+func helmArgs(command, tag string) ([]string, error) {
+	args, err := splitArgs(strings.ReplaceAll(command, "<tag>", strings.TrimPrefix(tag, "v")))
+	if err != nil {
+		return nil, err
+	}
+	if len(args) < 4 || args[0] != "helm" || args[1] != "upgrade" {
+		return nil, errors.New("the command must start with: helm upgrade <release> <chart>")
+	}
+	return args[1:], nil
+}
+
 func (a automation) validate() error {
 	if !a.AutoHelm && a.Helm == (helmTarget{}) {
 		return nil
 	}
-	if !k8sNameRe.MatchString(a.Helm.Release) || !k8sNameRe.MatchString(a.Helm.Namespace) {
-		return &httpErr{400, "Helm release and namespace must be lowercase names such as my-app"}
-	}
-	// A leading "-" would be read as a helm flag.
-	if !chartRe.MatchString(a.Helm.Chart) || strings.Contains(a.Helm.Chart, "..") {
-		return &httpErr{400, "Invalid chart reference (use e.g. oci://ghcr.io/owner/charts/name)"}
+	if _, err := helmArgs(a.Helm.Command, "v0.0.0"); err != nil {
+		return &httpErr{400, "Invalid helm command: " + err.Error()}
 	}
 	return nil
 }
@@ -107,16 +168,8 @@ func handleGetAutomation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := loadAutomation(p.ID)
-	if a.Helm.Chart == "" {
-		a.Helm.Chart = defaultChart(p)
-	}
 	// Only prefilled for display: nothing is stored until the user saves, so autoHelm stays idle.
-	if a.Helm.Release == "" {
-		a.Helm.Release = defaultName(p)
-	}
-	if a.Helm.Namespace == "" {
-		a.Helm.Namespace = defaultName(p)
-	}
+	a.Helm = helmTarget{Command: a.Helm.command(p)}
 	stateMu.Lock()
 	s := loadState(p.ID)
 	busy := upgrading[p.ID]
@@ -135,9 +188,7 @@ func handleSetAutomation(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &a) {
 		return
 	}
-	a.Helm.Release = strings.TrimSpace(a.Helm.Release)
-	a.Helm.Namespace = strings.TrimSpace(a.Helm.Namespace)
-	a.Helm.Chart = strings.TrimSpace(a.Helm.Chart)
+	a.Helm = helmTarget{Command: strings.TrimSpace(a.Helm.Command)}
 	if a.AutoHelm {
 		if err := a.validate(); err != nil {
 			fail(w, err)
@@ -178,15 +229,9 @@ func handleHelmUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := loadAutomation(p.ID)
-	if a.Helm.Chart == "" {
-		a.Helm.Chart = defaultChart(p)
-	}
+	a.Helm = helmTarget{Command: a.Helm.command(p)}
 	if err := a.validate(); err != nil {
 		fail(w, err)
-		return
-	}
-	if a.Helm.Release == "" {
-		writeErr(w, 400, "Save the Helm release and namespace first")
 		return
 	}
 	if !kubeconfigSet() {
@@ -221,7 +266,7 @@ func startUpgrade(p project, h helmTarget, tag string) bool {
 	upgrading[p.ID] = true
 	stateMu.Unlock()
 	go func() {
-		out, err := helmUpgrade(h, tag)
+		out, err := helmUpgrade(p, h, tag)
 		stateMu.Lock()
 		delete(upgrading, p.ID)
 		s := loadState(p.ID)
@@ -240,16 +285,19 @@ func startUpgrade(p project, h helmTarget, tag string) bool {
 	return true
 }
 
-func helmUpgrade(h helmTarget, tag string) (string, error) {
+func helmUpgrade(p project, h helmTarget, tag string) (string, error) {
 	bin, err := exec.LookPath("helm")
 	if err != nil {
 		return "helm is not installed", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
-	// The chart is published with the tag minus its "v" (see the release workflow).
-	cmd := exec.CommandContext(ctx, bin, "upgrade", h.Release, h.Chart, "--version", strings.TrimPrefix(tag, "v"),
-		"--namespace", h.Namespace, "--reuse-values", "--wait", "--timeout", "10m")
+	args, err := helmArgs(h.Command, tag)
+	if err != nil {
+		return err.Error(), err
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = p.Dir // so relative paths such as .uploaded/values.yaml resolve
 	cmd.Env = append(os.Environ(), kubeEnv()...)
 	b, err := cmd.CombinedOutput()
 	msg := strings.TrimSpace(string(b))
@@ -471,7 +519,7 @@ func autoTag(p project) {
 // autoHelm upgrades when the latest release differs from the one last deployed and CI on its tag is green.
 // The release is created by the last step of the release job, so that job is still running when it appears.
 func autoHelm(p project, a automation) {
-	if !kubeconfigSet() || a.Helm.Release == "" {
+	if !kubeconfigSet() || a.Helm.Command == "" {
 		return
 	}
 	var rel struct {
@@ -487,9 +535,6 @@ func autoHelm(p project, a automation) {
 	stateMu.Unlock()
 	if rel.TagName == "" || rel.TagName == st.Deployed || rel.TagName == st.Attempted || busy {
 		return
-	}
-	if a.Helm.Chart == "" {
-		a.Helm.Chart = defaultChart(p)
 	}
 	if a.validate() != nil || !checksGreen(repoBase(p), rel.TagName, rel.PublishedAt) {
 		return // not marked attempted, so the next tick checks again

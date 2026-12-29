@@ -26,7 +26,7 @@ type Info = {
   errors: Record<string, string>;
 };
 
-type Auto = { autoMerge: boolean; autoTag: boolean; autoHelm: boolean; helm: { release: string; namespace: string; chart: string } };
+type Auto = { autoMerge: boolean; autoTag: boolean; autoHelm: boolean; helm: { command: string } };
 type AutoInfo = { automation: Auto; event: string; eventOk: boolean; eventAt: number; deployed: string; upgrading: boolean; kubeconfigSet: boolean };
 
 /** Right-hand panel for the selected project: repo, commit hashes, open PRs and latest release. */
@@ -249,14 +249,14 @@ export default function ProjectPanel({ project }: { project: Project }) {
                 <input type="checkbox" checked={auto.automation.autoHelm} onChange={(e) => saveAuto({ ...auto.automation, autoHelm: e.target.checked })} /> Helm upgrade when a new release is out
               </label>
               <div className="tagform">
-                <div className="muted small">Helm target{auto.deployed && <> — deployed <code>{auto.deployed}</code></>}</div>
-                {(["release", "namespace", "chart"] as const).map((k) => (
-                  <input key={k} placeholder={k} aria-label={`Helm ${k}`} value={auto.automation.helm[k]}
-                    onChange={(e) => setAuto({ ...auto, automation: { ...auto.automation, helm: { ...auto.automation.helm, [k]: e.target.value } } })}
-                    onBlur={() => saveAuto(auto.automation)} />
-                ))}
+                <div className="muted small">Helm command{auto.deployed && <> — deployed <code>{auto.deployed}</code></>}</div>
+                <input placeholder="helm upgrade <release> <chart> --version <tag> --namespace <namespace>" aria-label="Helm command"
+                  title="Runs in the project folder, so -f .uploaded/values.yaml works. <tag> is replaced with the release tag without the v."
+                  value={auto.automation.helm.command}
+                  onChange={(e) => setAuto({ ...auto, automation: { ...auto.automation, helm: { command: e.target.value } } })}
+                  onBlur={() => saveAuto(auto.automation)} />
                 <div className="row">
-                  <button onClick={upgradeNow} disabled={auto.upgrading || !auto.automation.helm.release || !auto.automation.helm.namespace}
+                  <button onClick={upgradeNow} disabled={auto.upgrading || !auto.automation.helm.command}
                     title="Run helm upgrade now with the latest release">{auto.upgrading ? "Upgrading…" : "Upgrade now"}</button>
                   {!auto.kubeconfigSet && <span className="muted small">No kubeconfig in Settings</span>}
                 </div>
