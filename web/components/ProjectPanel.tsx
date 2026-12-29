@@ -26,6 +26,9 @@ type Info = {
   errors: Record<string, string>;
 };
 
+type Auto = { autoMerge: boolean; autoTag: boolean; autoHelm: boolean; helm: { release: string; namespace: string; chart: string } };
+type AutoInfo = { automation: Auto; event: string; eventOk: boolean; eventAt: number; deployed: string; upgrading: boolean; kubeconfigSet: boolean };
+
 /** Right-hand panel for the selected project: repo, commit hashes, open PRs and latest release. */
 export default function ProjectPanel({ project }: { project: Project }) {
   const [info, setInfo] = useState<Info | null>(null);
@@ -37,6 +40,19 @@ export default function ProjectPanel({ project }: { project: Project }) {
   const [tagName, setTagName] = useState("");
   const [tagging, setTagging] = useState(false);
   const [tagMsg, setTagMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [auto, setAuto] = useState<AutoInfo | null>(null);
+  const [autoMsg, setAutoMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const loadAuto = useCallback(() => api(`/projects/${project.id}/automation`).then(setAuto).catch(() => setAuto(null)), [project.id]);
+  async function saveAuto(next: Auto) {
+    setAutoMsg(null);
+    try { await api(`/projects/${project.id}/automation`, { method: "PUT", body: next }); await loadAuto(); }
+    catch (e: any) { setAutoMsg({ ok: false, text: e.message }); }
+  }
+  async function upgradeNow() {
+    setAutoMsg(null);
+    try { await api(`/projects/${project.id}/helm-upgrade`, { body: {} }); await loadAuto(); }
+    catch (e: any) { setAutoMsg({ ok: false, text: e.message }); }
+  }
   const { tasks, reload: reloadTasks } = useTasks();
   const mine = tasks.filter((t) => t.toProject === project.id);
   const [taskMsg, setTaskMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -58,16 +74,16 @@ export default function ProjectPanel({ project }: { project: Project }) {
   }, [project.id]);
 
   useEffect(() => {
-    setInfo(null); setMsg("");
-    load();
-  }, [load]);
+    setInfo(null); setMsg(""); setAuto(null); setAutoMsg(null);
+    load(); loadAuto();
+  }, [load, loadAuto]);
 
   // Poll faster while workflow runs are active so their status updates soon after finishing.
   const active = !!info?.runs?.some((r) => r.status !== "completed");
   useEffect(() => {
-    const t = setInterval(load, active ? 15_000 : 60_000);
+    const t = setInterval(() => { load(); loadAuto(); }, active || auto?.upgrading ? 15_000 : 60_000);
     return () => clearInterval(t);
-  }, [load, active]);
+  }, [load, loadAuto, active, auto?.upgrading]);
 
   async function pull() {
     setBusy(true); setMsg("");
@@ -219,6 +235,36 @@ export default function ProjectPanel({ project }: { project: Project }) {
               </>
             )}
           </section>
+
+          {info.project.isGithub && auto && (
+            <section>
+              <h4>Automation</h4>
+              <label className="row" title="Merges an open PR by itself once all its CI checks have passed and it is mergeable. Checked about once a minute.">
+                <input type="checkbox" checked={auto.automation.autoMerge} onChange={(e) => saveAuto({ ...auto.automation, autoMerge: e.target.checked })} /> Merge automatically when CI is green
+              </label>
+              <label className="row" title="After a PR has been merged, tags the latest default branch with the next patch version (v1.2.3 → v1.2.4).">
+                <input type="checkbox" checked={auto.automation.autoTag} onChange={(e) => saveAuto({ ...auto.automation, autoTag: e.target.checked })} /> Create tag automatically when a PR is merged
+              </label>
+              <label className="row" title="When a new release appears, runs helm upgrade with it. Uses the kubeconfig from Settings.">
+                <input type="checkbox" checked={auto.automation.autoHelm} onChange={(e) => saveAuto({ ...auto.automation, autoHelm: e.target.checked })} /> Helm upgrade when a new release is out
+              </label>
+              <div className="tagform">
+                <div className="muted small">Helm target{auto.deployed && <> — deployed <code>{auto.deployed}</code></>}</div>
+                {(["release", "namespace", "chart"] as const).map((k) => (
+                  <input key={k} placeholder={k} aria-label={`Helm ${k}`} value={auto.automation.helm[k]}
+                    onChange={(e) => setAuto({ ...auto, automation: { ...auto.automation, helm: { ...auto.automation.helm, [k]: e.target.value } } })}
+                    onBlur={() => saveAuto(auto.automation)} />
+                ))}
+                <div className="row">
+                  <button onClick={upgradeNow} disabled={auto.upgrading || !auto.automation.helm.release || !auto.automation.helm.namespace}
+                    title="Run helm upgrade now with the latest release">{auto.upgrading ? "Upgrading…" : "Upgrade now"}</button>
+                  {!auto.kubeconfigSet && <span className="muted small">No kubeconfig in Settings</span>}
+                </div>
+              </div>
+              {auto.event && <div className={`${auto.eventOk ? "ok" : "error"} small`}>{auto.event} · {ago(new Date(auto.eventAt * 1000).toISOString())}</div>}
+              {autoMsg && <div className={`${autoMsg.ok ? "ok" : "error"} small`}>{autoMsg.text}</div>}
+            </section>
+          )}
 
           <section>
             <h4>Latest release</h4>

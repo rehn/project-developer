@@ -72,6 +72,9 @@ func main() {
 	priv.HandleFunc("GET /api/projects/{id}/uploaded/file", handleDownloadUploaded)
 	priv.HandleFunc("POST /api/projects/{id}/pulls/{number}/merge", handleMergePull)
 	priv.HandleFunc("POST /api/projects/{id}/tags", handleCreateTag)
+	priv.HandleFunc("GET /api/projects/{id}/automation", handleGetAutomation)
+	priv.HandleFunc("PUT /api/projects/{id}/automation", handleSetAutomation)
+	priv.HandleFunc("POST /api/projects/{id}/helm-upgrade", handleHelmUpgrade)
 	priv.HandleFunc("GET /api/usage/limits", handleLimits)
 	priv.HandleFunc("GET /api/tasks", handleListTasks)
 	priv.HandleFunc("POST /api/tasks/{id}/approve", handleApproveTask)
@@ -103,6 +106,7 @@ func main() {
 	// Localhost-only by default: this app can run Claude with write access to your machine.
 	addr := env("ADDR", "127.0.0.1:3001")
 	log.Printf("project-developer API on http://%s", addr)
+	startAutomation()
 	log.Fatal(http.ListenAndServe(addr, requestTimeout(30*time.Second, csrf(root))))
 }
 
