@@ -304,8 +304,66 @@ func runAutomation() {
 	}
 }
 
+// noCIGrace is how long a push or release may go without any check run appearing before the repo is
+// taken to have no CI for it. Runs register a few seconds after a push, so merging at once would race them.
+const noCIGrace = time.Minute
+
+// noChecksOK reports whether enough time has passed since `since` (push, release) to conclude that no
+// CI will run. A zero time (unparsable timestamp) never qualifies.
+func noChecksOK(since, now time.Time) bool {
+	return !since.IsZero() && now.Sub(since) >= noCIGrace
+}
+
+// workflowPending reports whether a workflow run for ref (a branch SHA or a tag) is queued or running.
+// A queued job has no check run until a runner picks it up, but its workflow run exists at once, so this
+// tells "waiting for a runner" apart from "no CI". Errors (e.g. a token without Actions access) count
+// as not pending and leave the decision to the grace period.
+func workflowPending(base, ref string) bool {
+	var c struct{ SHA string }
+	if len(ref) != 40 && gh(base+"/commits/"+ref, &c) == nil {
+		ref = c.SHA
+	}
+	var wr struct {
+		Runs []struct{ Status string } `json:"workflow_runs"`
+	}
+	if gh(base+"/actions/runs?head_sha="+ref+"&per_page=100", &wr) != nil {
+		return false
+	}
+	for _, r := range wr.Runs {
+		if r.Status != "completed" {
+			return true
+		}
+	}
+	return false
+}
+
+// checksGreen reports whether all check runs on ref have finished successfully. With no check runs it
+// waits for any queued workflow run, and otherwise is green only once noCIGrace has passed since `since`,
+// so repos without CI (or whose workflows are path-filtered away) are not stuck.
+func checksGreen(base, ref string, since time.Time) bool {
+	var runs struct {
+		Total int `json:"total_count"`
+		Runs  []struct {
+			Status     string
+			Conclusion string
+		} `json:"check_runs"`
+	}
+	if gh(base+"/commits/"+ref+"/check-runs?per_page=100", &runs) != nil || runs.Total > len(runs.Runs) {
+		return false
+	}
+	if len(runs.Runs) == 0 {
+		return !workflowPending(base, ref) && noChecksOK(since, time.Now())
+	}
+	for _, c := range runs.Runs {
+		if c.Status != "completed" || (c.Conclusion != "success" && c.Conclusion != "neutral" && c.Conclusion != "skipped") {
+			return false
+		}
+	}
+	return true
+}
+
 // autoMerge merges open, non-draft PRs whose checks have all finished successfully and that GitHub
-// reports as cleanly mergeable. A PR with no checks at all is left alone.
+// reports as cleanly mergeable. A PR that still has no checks a minute after its last push (and no workflow is queued) is merged too.
 func autoMerge(p project) {
 	base := repoBase(p)
 	var open []struct {
@@ -313,6 +371,8 @@ func autoMerge(p project) {
 		Title  string
 		Draft  bool
 		Head   struct{ SHA string }
+		// updated_at moves on every push (and on comments, which only delays a merge).
+		UpdatedAt time.Time `json:"updated_at"`
 	}
 	if err := gh(base+"/pulls?state=open&per_page=30", &open); err != nil {
 		return
@@ -327,23 +387,7 @@ func autoMerge(p project) {
 		if gh(base+"/pulls/"+strconv.Itoa(pr.Number), &detail) != nil || detail.MergeableState != "clean" {
 			continue
 		}
-		var runs struct {
-			Total int `json:"total_count"`
-			Runs  []struct {
-				Status     string
-				Conclusion string
-			} `json:"check_runs"`
-		}
-		if gh(base+"/commits/"+pr.Head.SHA+"/check-runs?per_page=100", &runs) != nil || len(runs.Runs) == 0 || runs.Total > len(runs.Runs) {
-			continue
-		}
-		green := true
-		for _, c := range runs.Runs {
-			if c.Status != "completed" || (c.Conclusion != "success" && c.Conclusion != "neutral" && c.Conclusion != "skipped") {
-				green = false
-			}
-		}
-		if !green {
+		if !checksGreen(base, pr.Head.SHA, pr.UpdatedAt) {
 			continue
 		}
 		if err := ghSend("PUT", base+"/pulls/"+strconv.Itoa(pr.Number)+"/merge", map[string]any{"merge_method": "merge", "sha": pr.Head.SHA}, nil); err != nil {
@@ -424,13 +468,15 @@ func autoTag(p project) {
 	record(p.ID, true, "created tag "+name)
 }
 
-// autoHelm upgrades when the latest release differs from the one last deployed.
+// autoHelm upgrades when the latest release differs from the one last deployed and CI on its tag is green.
+// The release is created by the last step of the release job, so that job is still running when it appears.
 func autoHelm(p project, a automation) {
 	if !kubeconfigSet() || a.Helm.Release == "" {
 		return
 	}
 	var rel struct {
-		TagName string `json:"tag_name"`
+		TagName     string    `json:"tag_name"`
+		PublishedAt time.Time `json:"published_at"`
 	}
 	if err := gh(repoBase(p)+"/releases/latest", &rel); err != nil {
 		return // 404 just means there is no release yet
@@ -445,8 +491,8 @@ func autoHelm(p project, a automation) {
 	if a.Helm.Chart == "" {
 		a.Helm.Chart = defaultChart(p)
 	}
-	if a.validate() != nil {
-		return
+	if a.validate() != nil || !checksGreen(repoBase(p), rel.TagName, rel.PublishedAt) {
+		return // not marked attempted, so the next tick checks again
 	}
 	startUpgrade(p, a.Helm, rel.TagName)
 }
