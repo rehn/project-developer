@@ -83,6 +83,9 @@ func defaultChart(p project) string {
 	return "oci://ghcr.io/" + strings.ToLower(p.Owner) + "/charts/" + p.Repo
 }
 
+// defaultName is the repo name as a Kubernetes name, used to prefill the helm release and namespace.
+func defaultName(p project) string { return strings.ToLower(p.Repo) }
+
 func (a automation) validate() error {
 	if !a.AutoHelm && a.Helm == (helmTarget{}) {
 		return nil
@@ -106,6 +109,13 @@ func handleGetAutomation(w http.ResponseWriter, r *http.Request) {
 	a := loadAutomation(p.ID)
 	if a.Helm.Chart == "" {
 		a.Helm.Chart = defaultChart(p)
+	}
+	// Only prefilled for display: nothing is stored until the user saves, so autoHelm stays idle.
+	if a.Helm.Release == "" {
+		a.Helm.Release = defaultName(p)
+	}
+	if a.Helm.Namespace == "" {
+		a.Helm.Namespace = defaultName(p)
 	}
 	stateMu.Lock()
 	s := loadState(p.ID)
