@@ -388,7 +388,8 @@ func workflowPending(base, ref string) bool {
 // checksGreen reports whether all check runs on ref have finished successfully. With no check runs it
 // waits for any queued workflow run, and otherwise is green only once noCIGrace has passed since `since`,
 // so repos without CI (or whose workflows are path-filtered away) are not stuck.
-func checksGreen(base, ref string, since time.Time) bool {
+// An error means the checks could not be read at all, e.g. a token without the Checks permission.
+func checksGreen(base, ref string, since time.Time) (bool, error) {
 	var runs struct {
 		Total int `json:"total_count"`
 		Runs  []struct {
@@ -396,18 +397,21 @@ func checksGreen(base, ref string, since time.Time) bool {
 			Conclusion string
 		} `json:"check_runs"`
 	}
-	if gh(base+"/commits/"+ref+"/check-runs?per_page=100", &runs) != nil || runs.Total > len(runs.Runs) {
-		return false
+	if err := gh(base+"/commits/"+ref+"/check-runs?per_page=100", &runs); err != nil {
+		return false, err
+	}
+	if runs.Total > len(runs.Runs) {
+		return false, nil
 	}
 	if len(runs.Runs) == 0 {
-		return !workflowPending(base, ref) && noChecksOK(since, time.Now())
+		return !workflowPending(base, ref) && noChecksOK(since, time.Now()), nil
 	}
 	for _, c := range runs.Runs {
 		if c.Status != "completed" || (c.Conclusion != "success" && c.Conclusion != "neutral" && c.Conclusion != "skipped") {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // autoMerge merges open, non-draft PRs whose checks have all finished successfully and that GitHub
@@ -435,7 +439,13 @@ func autoMerge(p project) {
 		if gh(base+"/pulls/"+strconv.Itoa(pr.Number), &detail) != nil || detail.MergeableState != "clean" {
 			continue
 		}
-		if !checksGreen(base, pr.Head.SHA, pr.UpdatedAt) {
+		green, err := checksGreen(base, pr.Head.SHA, pr.UpdatedAt)
+		if err != nil {
+			// Without this the PR is skipped every minute and nothing shows why.
+			record(p.ID, false, "auto-merge of #"+strconv.Itoa(pr.Number)+" skipped, could not read checks: "+err.Error())
+			continue
+		}
+		if !green {
 			continue
 		}
 		if err := ghSend("PUT", base+"/pulls/"+strconv.Itoa(pr.Number)+"/merge", map[string]any{"merge_method": "merge", "sha": pr.Head.SHA}, nil); err != nil {
@@ -536,7 +546,13 @@ func autoHelm(p project, a automation) {
 	if rel.TagName == "" || rel.TagName == st.Deployed || rel.TagName == st.Attempted || busy {
 		return
 	}
-	if a.validate() != nil || !checksGreen(repoBase(p), rel.TagName, rel.PublishedAt) {
+	if a.validate() != nil {
+		return
+	}
+	if green, err := checksGreen(repoBase(p), rel.TagName, rel.PublishedAt); err != nil {
+		record(p.ID, false, "helm upgrade of "+rel.TagName+" skipped, could not read checks: "+err.Error())
+		return
+	} else if !green {
 		return // not marked attempted, so the next tick checks again
 	}
 	startUpgrade(p, a.Helm, rel.TagName)
